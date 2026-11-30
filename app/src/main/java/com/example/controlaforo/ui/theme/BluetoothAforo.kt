@@ -3,14 +3,24 @@ package com.example.controlaforo.ui.theme
 import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothSocket
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelUuid
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,96 +32,196 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestore
-import java.io.IOException
 import java.util.UUID
-import kotlin.concurrent.thread
 
-/**
- * Conexión Bluetooth (SPP) con el HC-05/HC-06 del Arduino.
- * - Recibe "ENTRADA" y actualiza Firestore (mismo documento que usa el resto de la app).
- * - Envía comandos al Arduino ("LED:1", "LED:0").
- * - Se reconecta sola si se pierde la conexión.
- */
+
+@SuppressLint("MissingPermission")
 object BluetoothAforo {
-    private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    private val SERVICIO = UUID.fromString("19B10000-E8F2-537E-4F6C-D104768A1214")
+    private val CHAR_EVENTOS = UUID.fromString("19B10001-E8F2-537E-4F6C-D104768A1214")
+    private val CHAR_COMANDOS = UUID.fromString("19B10002-E8F2-537E-4F6C-D104768A1214")
+    private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
     val estado = mutableStateOf("Desconectado")
 
-    @Volatile private var socket: BluetoothSocket? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var appContext: Context? = null
+
     @Volatile private var activo = false
-    private var hilo: Thread? = null
+    @Volatile private var gatt: BluetoothGatt? = null
+    @Volatile private var charComandos: BluetoothGattCharacteristic? = null
+    private var scanner: android.bluetooth.le.BluetoothLeScanner? = null
+
+    private val cola = ArrayDeque<String>()
+    private var escribiendo = false
 
     val conectando: Boolean get() = activo
 
-    @SuppressLint("MissingPermission")
-    fun iniciar(dispositivo: BluetoothDevice) {
+    fun iniciar(context: Context) {
         detener()
+        appContext = context.applicationContext
         activo = true
-        hilo = thread(isDaemon = true) {
-            while (activo) {
-                try {
-                    estado.value = "Conectando..."
-                    val s = dispositivo.createRfcommSocketToServiceRecord(SPP_UUID)
-                    s.connect()
-                    socket = s
-                    estado.value = "Conectado a ${dispositivo.name ?: dispositivo.address}"
-
-                    val lector = s.inputStream.bufferedReader()
-                    while (activo) {
-                        val linea = lector.readLine() ?: break
-                        procesar(linea.trim())
-                    }
-                } catch (_: IOException) {
-                    // se reintenta abajo
-                } catch (_: SecurityException) {
-                    estado.value = "Sin permiso de Bluetooth"
-                    activo = false
-                }
-                cerrarSocket()
-                if (activo) {
-                    estado.value = "Reconectando..."
-                    try {
-                        Thread.sleep(3000)
-                    } catch (_: InterruptedException) {
-                        break
-                    }
-                }
-            }
-            estado.value = "Desconectado"
-        }
+        handler.post { escanear() }
     }
 
     fun detener() {
         activo = false
-        cerrarSocket()
-        hilo?.interrupt()
-        hilo = null
+        handler.removeCallbacksAndMessages(null)
+        detenerEscaneo()
+        limpiarGatt()
         estado.value = "Desconectado"
     }
 
-    private fun cerrarSocket() {
-        try {
-            socket?.close()
-        } catch (_: IOException) {
+    // ---------- Escaneo ----------
+
+    private fun escanear() {
+        if (!activo) return
+        val ctx = appContext ?: return
+        val adaptador = ctx.getSystemService(BluetoothManager::class.java)?.adapter
+        if (adaptador == null || !adaptador.isEnabled) {
+            estado.value = "Bluetooth apagado"
+            handler.postDelayed({ escanear() }, 3000)
+            return
         }
-        socket = null
+        scanner = adaptador.bluetoothLeScanner
+        estado.value = "Buscando Arduino..."
+        val filtros = listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid(SERVICIO)).build())
+        val ajustes = ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build()
+        try {
+            scanner?.startScan(filtros, ajustes, scanCallback)
+        } catch (_: SecurityException) {
+            estado.value = "Sin permiso de Bluetooth"
+            activo = false
+            return
+        }
+        handler.postDelayed(timeoutEscaneo, 10000)
     }
 
-    /** Envía un comando de texto al Arduino (ej: "LED:1"). */
-    fun enviar(texto: String) {
-        val s = socket ?: return
-        thread(isDaemon = true) {
-            try {
-                s.outputStream.write((texto + "\n").toByteArray())
-                s.outputStream.flush()
-            } catch (_: IOException) {
+    private val timeoutEscaneo = Runnable {
+        detenerEscaneo()
+        if (activo) handler.postDelayed({ escanear() }, 3000)
+    }
+
+    private fun detenerEscaneo() {
+        handler.removeCallbacks(timeoutEscaneo)
+        try {
+            scanner?.stopScan(scanCallback)
+        } catch (_: Exception) {
+        }
+    }
+
+    private val scanCallback = object : ScanCallback() {
+        override fun onScanResult(callbackType: Int, result: ScanResult) {
+            if (gatt != null || !activo) return
+            detenerEscaneo()
+            conectar(result.device)
+        }
+
+        override fun onScanFailed(errorCode: Int) {
+            estado.value = "Error al buscar ($errorCode)"
+            if (activo) handler.postDelayed({ escanear() }, 3000)
+        }
+    }
+
+    // ---------- Conexión GATT ----------
+
+    private fun conectar(dispositivo: BluetoothDevice) {
+        val ctx = appContext ?: return
+        estado.value = "Conectando..."
+        gatt = dispositivo.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+    }
+
+    private fun limpiarGatt() {
+        try {
+            gatt?.close()
+        } catch (_: Exception) {
+        }
+        gatt = null
+        charComandos = null
+        synchronized(cola) {
+            cola.clear()
+            escribiendo = false
+        }
+    }
+
+    private val gattCallback = object : BluetoothGattCallback() {
+        override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                g.discoverServices()
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                handler.post {
+                    limpiarGatt()
+                    if (activo) {
+                        estado.value = "Reconectando..."
+                        handler.postDelayed({ escanear() }, 3000)
+                    }
+                }
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
+            val servicio = g.getService(SERVICIO)
+            val eventos = servicio?.getCharacteristic(CHAR_EVENTOS)
+            val comandos = servicio?.getCharacteristic(CHAR_COMANDOS)
+            if (eventos == null || comandos == null) {
+                estado.value = "Servicio del Arduino no encontrado"
+                g.disconnect()
+                return
+            }
+            charComandos = comandos
+            g.setCharacteristicNotification(eventos, true)
+            val descriptor = eventos.getDescriptor(CCCD)
+            descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+            g.writeDescriptor(descriptor)
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            // Recién aquí queda lista la conexión (notificaciones activas)
+            estado.value = "Conectado a ControlAforo"
+        }
+
+        @Suppress("DEPRECATION")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            val mensaje = String(c.value ?: return).trim()
+            procesar(mensaje)
+        }
+
+        override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
+            synchronized(cola) {
+                escribiendo = false
+                escribirSiguiente()
             }
         }
     }
 
+    // ---------- Envío de comandos ----------
+
+    /** Envía un comando de texto al Arduino (ej: "LED:1"). */
+    fun enviar(texto: String) {
+        if (gatt == null || charComandos == null) return
+        synchronized(cola) {
+            cola.add(texto)
+            escribirSiguiente()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun escribirSiguiente() {
+        if (escribiendo) return
+        val g = gatt ?: return
+        val c = charComandos ?: return
+        val texto = cola.removeFirstOrNull() ?: return
+        c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        c.value = texto.toByteArray()
+        escribiendo = g.writeCharacteristic(c)
+    }
+
+    // ---------- Mensajes del Arduino ----------
+
     private fun procesar(mensaje: String) {
-        if (mensaje == "ENTRADA") registrarEntradaSensor()
-        // "OK:..." y "PONG" son respuestas del Arduino; no requieren acción
+        if (mensaje.startsWith("ENTRADA")) registrarEntradaSensor()
+        // "PONG" es respuesta a PING; no requiere acción
     }
 
     private fun registrarEntradaSensor() {
@@ -141,25 +251,23 @@ object BluetoothAforo {
     }
 }
 
-private fun tienePermisoBluetooth(context: Context): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-        ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
-        PackageManager.PERMISSION_GRANTED
+private fun permisosBle(): Array<String> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+    else
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
 
-/** Tarjeta para elegir el HC-05 (ya emparejado en Ajustes del celular) y conectar. */
-@SuppressLint("MissingPermission")
+/** Tarjeta para conectar con el Arduino por BLE. */
 @Composable
 fun BluetoothPanel() {
     val context = LocalContext.current
-    var permiso by remember { mutableStateOf(tienePermisoBluetooth(context)) }
-    var mostrarLista by remember { mutableStateOf(false) }
     val estado by BluetoothAforo.estado
 
-    val pedirPermiso = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { concedido ->
-        permiso = concedido
-        if (concedido) mostrarLista = true
+    val pedirPermisos = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { resultado ->
+        if (resultado.values.all { it }) BluetoothAforo.iniciar(context)
+        else BluetoothAforo.estado.value = "Permisos de Bluetooth denegados"
     }
 
     Tarjeta {
@@ -170,45 +278,16 @@ fun BluetoothPanel() {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = {
-                    if (permiso) mostrarLista = true
-                    else pedirPermiso.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    val faltan = permisosBle().any {
+                        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+                    }
+                    if (faltan) pedirPermisos.launch(permisosBle())
+                    else BluetoothAforo.iniciar(context)
                 }) { Text("Conectar") }
                 if (BluetoothAforo.conectando) {
                     OutlinedButton(onClick = { BluetoothAforo.detener() }) { Text("Desconectar") }
                 }
             }
         }
-    }
-
-    if (mostrarLista) {
-        val adaptador = context.getSystemService(BluetoothManager::class.java)?.adapter
-        val dispositivos = adaptador?.bondedDevices?.toList() ?: emptyList()
-        AlertDialog(
-            onDismissRequest = { mostrarLista = false },
-            title = { Text("Dispositivos emparejados") },
-            text = {
-                if (dispositivos.isEmpty()) {
-                    Text("No hay dispositivos. Empareja el HC-05 en Ajustes > Bluetooth (clave 1234 o 0000).")
-                } else {
-                    Column {
-                        dispositivos.forEach { d ->
-                            Text(
-                                text = d.name ?: d.address,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        BluetoothAforo.iniciar(d)
-                                        mostrarLista = false
-                                    }
-                                    .padding(vertical = 12.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { mostrarLista = false }) { Text("Cerrar") }
-            }
-        )
     }
 }
