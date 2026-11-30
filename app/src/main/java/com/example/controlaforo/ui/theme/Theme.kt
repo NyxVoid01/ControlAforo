@@ -1,51 +1,59 @@
 package com.example.controlaforo.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 
-private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+private val EsquemaClaro = lightColorScheme(
+    primary = Tinta,
+    onPrimary = Color.White,
+    secondary = GrisTexto,
+    tertiary = GrisTexto,
+    background = Color.White,
+    onBackground = Tinta,
+    surface = Color.White,
+    onSurface = Tinta,
+    surfaceVariant = GrisTarjeta,
+    onSurfaceVariant = GrisTexto,
+    outline = GrisBorde,
+    outlineVariant = GrisBorde,
+    error = SemaforoRojo
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
+private val EsquemaOscuro = darkColorScheme(
+    primary = TintaClara,
+    onPrimary = Tinta,
+    secondary = TextoOscuro,
+    tertiary = TextoOscuro,
+    background = FondoOscuro,
+    onBackground = TintaClara,
+    surface = FondoOscuro,
+    onSurface = TintaClara,
+    surfaceVariant = TarjetaOscura,
+    onSurfaceVariant = TextoOscuro,
+    outline = BordeOscuro,
+    outlineVariant = BordeOscuro,
+    error = SemaforoRojo
 )
 
 @Composable
 fun ControlAforoTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
-    // Perfil de color elegido en PerfilesScreen
+    // Perfil de color elegido en la pantalla Apariencia
     perfil: PerfilTema = PerfilTema.SISTEMA,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        perfil == PerfilTema.SISTEMA && dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        perfil == PerfilTema.SISTEMA -> if (darkTheme) DarkColorScheme else LightColorScheme
-
-        darkTheme -> darkColorScheme(
+    val colorScheme = if (darkTheme) {
+        EsquemaOscuro.copy(
             primary = perfil.primarioOscuro,
             secondary = perfil.secundarioOscuro,
             tertiary = perfil.terciarioOscuro
         )
-
-        else -> lightColorScheme(
+    } else {
+        EsquemaClaro.copy(
             primary = perfil.primarioClaro,
             secondary = perfil.secundarioClaro,
             tertiary = perfil.terciarioClaro
