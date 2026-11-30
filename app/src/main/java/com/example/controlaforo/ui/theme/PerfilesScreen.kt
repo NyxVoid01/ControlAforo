@@ -4,8 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -15,7 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.firebase.auth.FirebaseAuth
 
 
 enum class PerfilTema(
@@ -29,10 +29,10 @@ enum class PerfilTema(
     val terciarioOscuro: Color
 ) {
     SISTEMA(
-        "Sistema",
-        "Colores dinámicos del teléfono (Android 12 o superior)",
-        Purple40, PurpleGrey40, Pink40,
-        Purple80, PurpleGrey80, Pink80
+        "Blanco y negro",
+        "El diseño base de la aplicación",
+        Tinta, GrisTexto, GrisTexto,
+        TintaClara, TextoOscuro, TextoOscuro
     ),
     MORADO(
         "Morado clásico",
@@ -77,86 +77,65 @@ enum class ModoTema(val etiqueta: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PerfilesScreen(
     perfilActual: PerfilTema,
     modoActual: ModoTema,
     onPerfilChange: (PerfilTema) -> Unit,
     onModoChange: (ModoTema) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val email = FirebaseAuth.getInstance().currentUser?.email ?: "Usuario desconocido"
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Encabezado(
+            titulo = "Apariencia",
+            subtitulo = "Elige el modo de pantalla y el perfil de color.",
+            volverA = "Configuración",
+            onVolver = onBack
+        )
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Perfiles de tema") },
-                navigationIcon = {
-                    TextButton(onClick = onBack) { Text("← Volver") }
-                }
-            )
-        }
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Sesión activa",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(text = email, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-
-            item {
-                Text(text = "Modo de pantalla", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ModoTema.values().forEach { modo ->
-                        FilterChip(
-                            selected = modo == modoActual,
-                            onClick = { onModoChange(modo) },
-                            label = { Text(modo.etiqueta) }
-                        )
-                    }
-                }
-            }
-
-            item {
-                Text(text = "Perfil de color", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            }
-
-            items(PerfilTema.values().toList()) { perfil ->
-                PerfilCard(
-                    perfil = perfil,
-                    seleccionado = perfil == perfilActual,
-                    onClick = { onPerfilChange(perfil) }
+        Text(text = "Modo de pantalla", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ModoTema.values().forEach { modo ->
+                FilterChip(
+                    selected = modo == modoActual,
+                    onClick = { onModoChange(modo) },
+                    label = { Text(modo.etiqueta) }
                 )
             }
+        }
+
+        Text(text = "Perfil de color", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        PerfilTema.values().forEach { perfil ->
+            PerfilCard(
+                perfil = perfil,
+                seleccionado = perfil == perfilActual,
+                onClick = { onPerfilChange(perfil) }
+            )
         }
     }
 }
 
 @Composable
 private fun PerfilCard(perfil: PerfilTema, seleccionado: Boolean, onClick: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        border = if (seleccionado) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(
+            width = if (seleccionado) 2.dp else 1.dp,
+            color = if (seleccionado) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
+                .clickable(onClick = onClick)
                 .fillMaxWidth()
                 .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
