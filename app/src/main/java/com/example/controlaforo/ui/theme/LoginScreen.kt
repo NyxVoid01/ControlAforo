@@ -1,9 +1,11 @@
 package com.example.controlaforo.ui.theme
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -11,21 +13,23 @@ import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseAuth
 
 @Composable
-fun LoginScreen(onLoginSuccess: () -> Unit) {
+fun LoginScreen(onLoginSuccess: () -> Unit, modifier: Modifier = Modifier) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.Center
     ) {
-
-        Text(text = "Control de Aforo", fontSize = 28.sp, color = MaterialTheme.colorScheme.primary)
+        Encabezado(
+            titulo = "Iniciar sesión",
+            subtitulo = "Ingresa con tu cuenta para controlar el espacio."
+        )
         Spacer(modifier = Modifier.height(32.dp))
 
         OutlinedTextField(
@@ -33,6 +37,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
             onValueChange = { email = it; errorMessage = null },
             label = { Text("Correo electrónico") },
             modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
             singleLine = true
         )
 
@@ -44,6 +49,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
             label = { Text("Contraseña") },
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
             singleLine = true
         )
 
@@ -54,19 +60,21 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        Button(
+        BotonPrincipal(
+            texto = "Iniciar sesión",
+            cargando = isLoading,
             onClick = {
                 if (email.isBlank() || password.isBlank()) {
                     errorMessage = "Por favor, completa todos los campos."
-                    return@Button
+                    return@BotonPrincipal
                 }
                 if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
                     errorMessage = "El formato del correo no es válido."
-                    return@Button
+                    return@BotonPrincipal
                 }
                 if (password.length < 6) {
                     errorMessage = "La contraseña debe tener al menos 6 caracteres."
-                    return@Button
+                    return@BotonPrincipal
                 }
 
                 isLoading = true
@@ -79,15 +87,7 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                             errorMessage = "Credenciales incorrectas o usuario no registrado."
                         }
                     }
-            },
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            enabled = !isLoading
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(24.dp))
-            } else {
-                Text(text = "Iniciar Sesión", fontSize = 16.sp)
             }
-        }
+        )
     }
 }
