@@ -194,6 +194,8 @@ fun MainScreen(
             }
         }
 
+        BluetoothPanel()
+
         // ----- Registro manual de entradas y salidas -----
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(
