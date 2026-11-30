@@ -121,6 +121,11 @@ fun MainScreen(
 
     val lista = if (Demo.ACTIVO) Demo.registros(fechaMillis) else registros
 
+    // Envía al Arduino el estado de la luz (LED:1 si hay personas, LED:0 si no)
+    LaunchedEffect(estado.personas, BluetoothAforo.estado.value) {
+        BluetoothAforo.enviar(if (estado.personas > 0) "LED:1" else "LED:0")
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -194,6 +199,7 @@ fun MainScreen(
             }
         }
 
+        // ----- Conexión Bluetooth con el Arduino -----
         BluetoothPanel()
 
         // ----- Registro manual de entradas y salidas -----
